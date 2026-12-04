@@ -46,6 +46,8 @@ function liveChrome({ host = false } = {}) {
     class: 'live-viewers', 'aria-label': t('viewersTitle'), title: t('viewersTitle'),
     ...(host ? { type: 'button', 'data-act': 'viewers' } : { role: 'status', 'aria-live': 'polite' }),
   }, h('span', { html: icon.eye }), h('b', {}, '0'));
+  const switcher = h('button', { class: 'icon-btn live-switcher', type: 'button', 'data-act': 'directory', 'aria-label': t('liveDirectory'), title: t('liveDirectory'), html: icon.live });
+  const sound = h('button', { class: 'icon-btn live-sound', type: 'button', 'data-act': 'sound', 'aria-label': t('liveMuteSound'), title: t('liveMuteSound'), html: icon.sound, 'aria-pressed': 'false' });
   const close = h('button', { class: 'icon-btn live-close', type: 'button', 'data-act': host ? 'end' : 'close', 'aria-label': host ? t('end') : t('close'), html: host ? icon.power : icon.close });
   const cover = h('div', { class: 'live-cover' }, h('span', { class: 'avatar live-cover-avatar', style: '--s:96px' }), h('p', { class: 'live-cover-title' }), h('span', { class: 'live-badge' }, t('live')));
   const background = h('div', { class: 'live-host-background', hidden: true, 'aria-hidden': 'true' },
@@ -117,9 +119,9 @@ function liveChrome({ host = false } = {}) {
       h('button', { type: 'button', 'aria-label': t('dismiss'), onclick: event => event.currentTarget.parentElement.remove() }, '×'))) : null;
   const top = h('div', { class: 'live-top' },
     h('div', { class: 'live-host', 'data-act': 'profile' }, avatarNode, h('div', {}, name, h('small', { class: 'live-tag' }, t('live'))), host ? null : follow),
-    viewers, close);
+    switcher, viewers, sound, close);
   const node = h('section', { class: 'slide live-slide' }, grid, brandMark('live'), h('div', { class: 'shade' }), resting, top, host ? null : tools, entryChoice, pinned, comments, hearts, banner, state, host ? requests : null, hostNotices, hostActions, bar);
-  node._refs = { avatarNode, name, follow, viewers: viewers.querySelector('b'), viewersWrap: viewers, cover, background, stage, stageBackdrop, guests, grid, hostLabel, requests, pinned, comments, hearts, banner, state, resting, input, form, tools, micBtn, voiceBtn, camBtn, stageBtn, stageLabel, entryChoice, choiceCount: entryChoice?.querySelector('.live-entry-choice-count'), giftBtn, likeBtn, guestsBadge, seatCount };
+  node._refs = { avatarNode, name, follow, switcher, sound, viewers: viewers.querySelector('b'), viewersWrap: viewers, cover, background, stage, stageBackdrop, guests, grid, hostLabel, requests, pinned, comments, hearts, banner, state, resting, input, form, tools, micBtn, voiceBtn, camBtn, stageBtn, stageLabel, entryChoice, choiceCount: entryChoice?.querySelector('.live-entry-choice-count'), giftBtn, likeBtn, guestsBadge, seatCount };
   // Re-arrange the grid whenever a guest tile appears or leaves (tiles come from both room status and video tracks).
   new MutationObserver(() => layoutGrid(node)).observe(guests, { childList: true });
   return node;
@@ -379,6 +381,18 @@ function paintMedia(slide, media) {
   r.camBtn.setAttribute('aria-label', camLabel); r.camBtn.title = camLabel;
 }
 
+function paintSound(slide, session, blocked = slide.classList.contains('audio-blocked')) {
+  const button = slide._refs.sound;
+  if (!button) return;
+  const muted = !!session.audioMuted;
+  const label = t(blocked ? 'liveEnableSound' : muted ? 'liveUnmuteSound' : 'liveMuteSound');
+  button.innerHTML = muted ? icon.muted : icon.sound;
+  button.classList.toggle('needs-gesture', blocked);
+  button.setAttribute('aria-pressed', String(muted));
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
+
 const REQUESTS_SHOWN = 3;
 function handleRequestAction(slide, session, action, userId, button) {
   const busy = slide._approving ||= new Set();
@@ -537,7 +551,10 @@ function connectUi(slide, session) {
       };
       if (!showingGift) next();
     }),
-    session.on('audio-blocked', blocked => slide.classList.toggle('audio-blocked', !!blocked)),
+    session.on('audio-blocked', blocked => {
+      slide.classList.toggle('audio-blocked', !!blocked);
+      paintSound(slide, session, !!blocked);
+    }),
   ];
   return () => { offs.forEach(off => off()); audio.remove(); };
 }
@@ -606,6 +623,7 @@ export class LiveView {
     this.root = root;
     this.hooks = { requireLogin, openGifts, openProfile, onClose, openRoom, listenLive, takeAmbientSession, openServiceStudio };
     this.session = null;
+    this.activeHost = null;
     this.unbind = null;
     this.pending = null; // room to focus when the list arrives
     this.viewerWindowBlurred = false;
@@ -751,6 +769,11 @@ export class LiveView {
   }
 
   open(room = null) {
+    if (this.activeHost && (!room || room === this.activeHost.room)) {
+      this.close();
+      this.activeHost.restore();
+      return;
+    }
     this.root.hidden = false;
     this.pending = room;
     if (auth.signedIn()) loadLiveKit().catch(error => console.warn('[live] media warm-up failed', error));
@@ -792,6 +815,11 @@ export class LiveView {
     const live = this.pager.current;
     const slide = this.pager.slideAt(this.pager.index);
     if (!live || !slide || this.session?.live.room === live.room) return;
+    if (this.activeHost?.room === live.room) {
+      this.close();
+      this.activeHost.restore();
+      return;
+    }
     this.#leave();
     if (!auth.signedIn()) {
       slide._refs.state.hidden = false;
@@ -833,7 +861,8 @@ export class LiveView {
         if (slide._refs.choiceCount) slide._refs.choiceCount.textContent = count(session.viewers);
       } else await session.join();
       session.setAudioOnly(false);
-      if (slide._refs.entryChoice) slide._refs.entryChoice.hidden = session.host || session.stage !== 'audience';
+      if (slide._refs.entryChoice) slide._refs.entryChoice.hidden = true;
+      paintSound(slide, session);
       this.#syncViewerLifecycle();
     }
     catch (error) {
@@ -941,7 +970,7 @@ export class LiveView {
       const act = event.target.closest('[data-act]')?.dataset.act;
       const slide = event.target.closest('.live-slide');
       const live = slide?._live;
-      this.session?.resumeAudio()?.catch?.(() => {});
+      if (act !== 'sound') this.session?.resumeAudio()?.catch?.(() => {});
       if (!act || !live) {
         // Tap on the stage: like (TikTok taps), only for the active, connected session.
         if (slide && this.session && slide === this.activeSlide && !event.target.closest('.live-bar, .live-top, .live-tools, .live-pinned')) this.session.like();
@@ -951,6 +980,14 @@ export class LiveView {
       if (this.session && slide === this.activeSlide && streamControl(act, this.session, button, slide)) return;
       if (act === 'voice') this.voicePicker?.open();
       else if (act === 'retry') { if (slide === this.pager.slideAt(this.pager.index)) { this.#leave(); this.#join(); } }
+      else if (act === 'directory') this.openDirectory();
+      else if (act === 'sound') {
+        if (!this.session || slide !== this.activeSlide) return;
+        const unmute = this.session.audioMuted || slide.classList.contains('audio-blocked');
+        this.session.setAudioMuted(!unmute)
+          .then(() => paintSound(slide, this.session))
+          .catch(error => toast(error?.message || t('liveAudioUnavailable')));
+      }
       else if (act === 'close') this.hooks.onClose();
       else if (act === 'stage') {
         // The button is in the bar from the first frame; until the room is connected a tap just says so.
@@ -1475,6 +1512,7 @@ export class LiveView {
       syncHostLifecycle();
       session.resumeAudio()?.catch?.(() => {});
     };
+    this.activeHost = { room, restore: restoreStage };
     const onHostVisibility = () => syncHostLifecycle();
     const onHostBlur = () => { hostBlurred = true; syncHostLifecycle(); };
     const onHostFocus = () => { hostBlurred = false; syncHostLifecycle(); };
@@ -1509,6 +1547,7 @@ export class LiveView {
     const finish = async reason => {
       if (finished) return;
       finished = true;
+      if (this.activeHost?.room === room) this.activeHost = null;
       stopHostLifecycle();
       wait.destroy();
       unbind();
@@ -1534,10 +1573,17 @@ export class LiveView {
       const button = event.target.closest('[data-act]');
       const act = button?.dataset.act;
       // Any tap on the host's screen unlocks audio playback, so the host hears approved guests (mobile autoplay rules).
-      session.resumeAudio()?.catch?.(() => {});
+      if (act !== 'sound') session.resumeAudio()?.catch?.(() => {});
       if (!act) return;
       if (streamControl(act, session, button, stage)) return;
-      if (act === 'minimize') minimizeStage();
+      if (act === 'directory') { minimizeStage(); this.openDirectory(); }
+      else if (act === 'sound') {
+        const unmute = session.audioMuted || stage.classList.contains('audio-blocked');
+        session.setAudioMuted(!unmute)
+          .then(() => paintSound(stage, session))
+          .catch(error => toast(error?.message || t('liveAudioUnavailable')));
+      }
+      else if (act === 'minimize') minimizeStage();
       else if (act === 'voice') picker.open();
       else if (act === 'end') finish();
       else if (act === 'retry') session.reconnect().catch(error => { toast(error?.message || t('liveUnavailable')); showRetry(stage, t('liveUnavailable')); });

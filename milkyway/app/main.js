@@ -299,13 +299,6 @@ async function openProfile(person = null, options = {}) {
 function openCreate() {
   if (requireLogin()) composeSheet().then(sheet => sheet.open());
 }
-function openLiveDirectory() {
-  liveView().then(view => view.openDirectory()).catch(error => {
-    console.error('[live] directory could not be opened', error);
-    toast(t('liveUnavailable'));
-  });
-}
-
 // ---- Feed ---------------------------------------------------------------------------------------------------
 const feedView = new FeedView($('feedView'), {
   requireLogin,
@@ -537,7 +530,7 @@ document.addEventListener('click', event => {
   if (!target) return;
   if (target.dataset.scope) { if (shell.dataset.view !== 'home') showHome(); setScope(target.dataset.scope); return; }
   if (target.hasAttribute('data-community')) { openCommunity(); return; }
-  if (target.id === 'liveEntry') { openLiveDirectory(); return; }
+  if (target.id === 'liveEntry') { showLive(); return; }
   if (target.id === 'profileSearch') { profileSearch().then(view => view.open()); return; }
   const nav = target.dataset.nav;
   if (nav === 'home') { if (shell.dataset.view === 'home') feedView.reload(); else showHome(); }

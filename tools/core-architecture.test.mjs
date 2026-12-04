@@ -1767,9 +1767,12 @@ test('LIVE guest stage grants publisher permissions and renders allocated guest 
 
 test('LIVE hidden-tab lifecycle rests viewers and preserves active hosts for return', () => {
   const liveView = readFileSync(new URL('../milkyway/app/ui/live-view.js', import.meta.url), 'utf8');
+  const main = readFileSync(new URL('../milkyway/app/main.js', import.meta.url), 'utf8');
   const config = readFileSync(new URL('../milkyway/app/config.js', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../milkyway/app/app.css', import.meta.url), 'utf8');
+  const i18n = readFileSync(new URL('../milkyway/app/core/i18n.js', import.meta.url), 'utf8');
   const index = readFileSync(new URL('../milkyway/index.html', import.meta.url), 'utf8');
+  const pager = readFileSync(new URL('../milkyway/app/ui/pager.js', import.meta.url), 'utf8');
   const worker = readFileSync(new URL('../milkyway/sw.js', import.meta.url), 'utf8');
   assert.match(config, /viewerHiddenGraceMs: 60_000/);
   assert.match(config, /hostHiddenGraceMs: 60_000/);
@@ -1780,6 +1783,18 @@ test('LIVE hidden-tab lifecycle rests viewers and preserves active hosts for ret
   assert.match(liveView, /setTimeout\(\(\) => \{[\s\S]*this\.#leave\(\);[\s\S]*VIEWER_HIDDEN_GRACE_MS/);
   assert.doesNotMatch(liveView, /HOST_HIDDEN_GRACE_MS|hostHiddenTimer/);
   assert.match(liveView, /class: 'active-session-bar live-return-bar'/);
+  assert.match(main, /target\.id === 'liveEntry'\) \{ showLive\(\); return; \}/);
+  assert.match(liveView, /data-act': 'directory'/);
+  assert.match(liveView, /data-act': 'sound'/);
+  assert.match(liveView, /if \(this\.activeHost && \(!room \|\| room === this\.activeHost\.room\)\)/);
+  assert.match(liveView, /this\.activeHost = \{ room, restore: restoreStage \}/);
+  assert.match(liveView, /if \(this\.activeHost\?\.room === live\.room\)/);
+  assert.match(liveView, /entryChoice\.hidden = true/);
+  assert.match(pager, /root\.addEventListener\('wheel'/);
+  assert.match(pager, /ArrowDown: 1, PageDown: 1/);
+  assert.match(css, /\.sheet-layer \{ position: fixed; inset: 0; z-index: 100; isolation: isolate; pointer-events: auto/);
+  assert.match(i18n, /liveMuteSound: 'Mute LIVE sound'/);
+  assert.match(i18n, /liveMuteSound: 'Zima sauti ya LIVE'/);
   assert.match(liveView, /window\.addEventListener\('pageshow', onHostPageShow\)/);
   assert.match(liveView, /if \(hostInactive\(\) \|\| minimized\)/);
   assert.match(liveView, /else if \(act === 'minimize'\) minimizeStage\(\)/);
