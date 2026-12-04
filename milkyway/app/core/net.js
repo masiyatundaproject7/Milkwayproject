@@ -301,19 +301,24 @@ export function passwordRecoveryRedirectTo() {
   const bridge = nativeOAuthBridge();
   return bridge
     ? `${NATIVE_OAUTH_CALLBACK}?flow=recovery`
-    : new URL('/milkyway/?flow=recovery', location.origin).href;
+    : new URL('/milkyway/?flow=recovery', webAuthOrigin()).href;
+}
+
+function webAuthOrigin() {
+  if (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname)) return location.origin;
+  return 'https://www.masiyatunda.com';
 }
 
 export function authCallbackRedirectTo() {
   return nativeOAuthBridge()
     ? NATIVE_OAUTH_CALLBACK
-    : new URL('/milkyway/', location.origin).href;
+    : new URL('/milkyway/', webAuthOrigin()).href;
 }
 
 export async function beginGoogleOAuth() {
   const sb = await supabase();
   const bridge = nativeOAuthBridge();
-  const redirectTo = bridge ? NATIVE_OAUTH_CALLBACK : new URL('/milkyway/', location.origin).href;
+  const redirectTo = bridge ? NATIVE_OAUTH_CALLBACK : new URL('/milkyway/', webAuthOrigin()).href;
   console.info('[auth] Google OAuth starting', {
     platform: bridge ? 'android' : 'web',
     redirectTo,

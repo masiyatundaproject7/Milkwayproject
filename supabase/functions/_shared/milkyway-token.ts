@@ -63,23 +63,57 @@ export async function milkywayToken(request: Request) {
           || /schema cache|does not exist|could not find.*column/i.test(message));
     };
     const liveDirectory = async () => {
-      try {
-        return await query('rest/v1/mw_video_live_sessions?is_live=eq.true&select=id,room_name,host_id,title,scope,is_live,started_at&order=started_at.desc&limit=100');
-      } catch (error) {
-        if (!isMissingLiveColumn(error as { code?: string; schemaMessage?: string }, 'is_live')) throw error;
-        const records = await query('rest/v1/mw_video_live_sessions?status=eq.live&select=id,room_name,host_id,title,scope,status,started_at&order=started_at.desc&limit=100');
-        return records.map((record: { status?: string }) => ({ ...record, is_live: record.status === 'live' }));
+      let stateColumn = 'is_live';
+      let includeScope = true;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const state = stateColumn === 'is_live' ? 'is_live=eq.true' : 'status=eq.live';
+        const fields = ['id', 'room_name', 'host_id', 'title', ...(includeScope ? ['scope'] : []), stateColumn, 'started_at'];
+        try {
+          const records = await query(`rest/v1/mw_video_live_sessions?${state}&select=${fields.join(',')}&order=started_at.desc&limit=100`);
+          return records.map((record: { status?: string; scope?: string; is_live?: boolean }) => ({
+            ...record, scope: record.scope || 'public',
+            ...(typeof record.is_live === 'boolean' ? {} : { is_live: record.status === 'live' }),
+          }));
+        } catch (error) {
+          const failure = error as { code?: string; schemaMessage?: string };
+          if (stateColumn === 'is_live' && isMissingLiveColumn(failure, 'is_live')) {
+            stateColumn = 'status';
+            continue;
+          }
+          if (includeScope && isMissingLiveColumn(failure, 'scope')) {
+            includeScope = false;
+            continue;
+          }
+          throw error;
+        }
       }
+      throw new Error('Live sessions are unavailable.');
     };
     const liveRecord = async (room: string) => {
-      try {
-        const [record] = await query(`rest/v1/mw_video_live_sessions?room_name=eq.${encodeURIComponent(room)}&select=host_id,scope,is_live&limit=1`);
-        return record;
-      } catch (error) {
-        if (!isMissingLiveColumn(error as { code?: string; schemaMessage?: string }, 'is_live')) throw error;
-        const [record] = await query(`rest/v1/mw_video_live_sessions?room_name=eq.${encodeURIComponent(room)}&select=host_id,scope,status&limit=1`);
-        return record ? { ...record, is_live: record.status === 'live' } : null;
+      let stateColumn = 'is_live';
+      let includeScope = true;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const fields = ['host_id', ...(includeScope ? ['scope'] : []), stateColumn];
+        try {
+          const [record] = await query(`rest/v1/mw_video_live_sessions?room_name=eq.${encodeURIComponent(room)}&select=${fields.join(',')}&limit=1`);
+          return record ? {
+            ...record, scope: record.scope || 'public',
+            ...(typeof record.is_live === 'boolean' ? {} : { is_live: record.status === 'live' }),
+          } : null;
+        } catch (error) {
+          const failure = error as { code?: string; schemaMessage?: string };
+          if (stateColumn === 'is_live' && isMissingLiveColumn(failure, 'is_live')) {
+            stateColumn = 'status';
+            continue;
+          }
+          if (includeScope && isMissingLiveColumn(failure, 'scope')) {
+            includeScope = false;
+            continue;
+          }
+          throw error;
+        }
       }
+      throw new Error('Live session is unavailable.');
     };
     const account = authorization.startsWith('Bearer ') ? await query('auth/v1/user') : null;
     if (action !== 'discovery' && !account?.id) return json({ error: 'Sign in first.' }, 401);

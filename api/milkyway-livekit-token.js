@@ -3,7 +3,8 @@
 // tokens are signed right here with the same credentials the Live room API uses for guest seats and moderation.
 // Everything else (calls, conversation rooms) and sites without those settings go through the Supabase
 // livekit-token Edge Function as before.
-import { authenticate, SUPABASE, isMissingColumn } from './_lib/supa.js';
+import { authenticate, SUPABASE } from './_lib/supa.js';
+import { readLiveSession } from './_lib/live-sessions.js';
 import { livekitUrl, livekitUsable, accessToken, closeRoom, CAMERA, MIC } from './_lib/livekit.js';
 
 function getSupabaseConfig(req) {
@@ -22,14 +23,7 @@ const LIVE_ROOM = /^mw-(audio|video)-live-[a-f0-9-]{36}$/i;
 const CALL_ROOM = /^mw-conversation-(audio|video)-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i;
 
 async function getLiveRecord(ctx, room) {
-  try {
-    const [record] = await ctx.rest(`mw_video_live_sessions?room_name=eq.${encodeURIComponent(room)}&select=host_id,scope,is_live&limit=1`);
-    return record || null;
-  } catch (error) {
-    if (!isMissingColumn(error, 'is_live')) throw error;
-    const [record] = await ctx.rest(`mw_video_live_sessions?room_name=eq.${encodeURIComponent(room)}&select=host_id,scope,status&limit=1`);
-    return record ? { ...record, is_live: record.status === 'live' } : null;
-  }
+  return readLiveSession(ctx, room, 'host_id,scope,is_live');
 }
 
 async function removedFromLive(url, apiKey, authorization, body) {

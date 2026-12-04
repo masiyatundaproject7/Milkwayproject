@@ -128,6 +128,9 @@ class CallScreen {
     this.remote = h('div', { class: 'call-remote' });
     this.local = h('div', { class: 'call-local' });
     this.status = h('span', { class: 'call-status', role: 'status', 'aria-live': 'polite' });
+    this.videoWaitLabel = h('span', {
+      class: 'call-video-waiting-label', hidden: this.mode !== 'video' || this.incoming,
+    }, t('joining'));
     this.errorMessage = h('p', { class: 'call-error', role: 'alert', hidden: true });
     this.playAudioBtn = h('button', {
       class: 'pill-btn call-audio-playback', type: 'button', hidden: true, onclick: () => this.#enableRemoteAudio(),
@@ -171,7 +174,7 @@ class CallScreen {
     this.#syncControls();
     this.root = h('div', { class: 'call-layer', role: 'dialog', 'aria-modal': 'true', 'aria-label': this.mode === 'video' ? t('videoCall') : t('audioCall'), 'data-mode': this.mode },
       this.remote, this.local,
-      h('div', { class: 'call-info' }, avatar(person, 104), h('b', { class: 'call-name' }, person.name), this.videoBadge, this.status, this.playAudioBtn, this.errorMessage, this.retryBtn),
+      h('div', { class: 'call-info' }, avatar(person, 104), h('b', { class: 'call-name' }, person.name), this.videoBadge, this.status, this.videoWaitLabel, this.playAudioBtn, this.errorMessage, this.retryBtn),
       this.controls, this.answer, this.audioBox, this.minimizeBtn);
     this.returnBar = h('div', {
       class: 'active-session-bar call-return-bar', hidden: true, role: 'region', 'aria-label': t('activeCall'),
@@ -217,6 +220,8 @@ class CallScreen {
     this.connecting = true;
     this.retryBtn.hidden = true;
     this.errorMessage.hidden = true;
+    this.videoWaitLabel.hidden = this.mode !== 'video';
+    this.videoWaitLabel.textContent = t('joining');
     this.#setState('connecting');
     try {
       const roomName = `dm-call-${[this.call.caller_id, this.call.callee_id].map(id => id.toLowerCase()).sort().join('-')}`;
@@ -235,7 +240,12 @@ class CallScreen {
         .on(RoomEvent.TrackSubscribed, track => this.#attachRemote(track, Track))
         .on(RoomEvent.TrackUnsubscribed, track => {
           track.detach().forEach(element => element.remove());
-          if (track.kind === 'video' && !this.remote.querySelector('video')) this.root.classList.remove('has-video');
+          if (track.kind === 'video' && !this.remote.querySelector('video')) {
+            this.remoteVideo = null;
+            this.videoWaitLabel.hidden = this.mode !== 'video';
+            this.videoWaitLabel.textContent = this.state === 'connected' ? t('callWaitingVideo') : t('joining');
+            this.root.classList.remove('has-video');
+          }
         })
         .on(RoomEvent.ParticipantConnected, () => this.#peerJoined())
         .on(RoomEvent.ParticipantDisconnected, () => { if (this.connectedAt && !room.remoteParticipants.size) this.hangUp('ended'); })
@@ -369,6 +379,8 @@ class CallScreen {
     this.audioBox.replaceChildren();
     this.playAudioBtn.hidden = true;
     this.remote.replaceChildren();
+    this.remoteVideo = null;
+    this.videoWaitLabel.hidden = true;
     this.local.replaceChildren();
     this.root.classList.remove('has-video');
   }
@@ -376,6 +388,9 @@ class CallScreen {
   #peerJoined() {
     clearTimeout(this.ringTimer);
     if (this.state !== 'connected') this.#setState('connected');
+    if (this.mode === 'video' && !this.remote.querySelector('video:not([hidden])')) {
+      this.videoWaitLabel.textContent = t('callWaitingVideo');
+    }
   }
 
   #attachLocalVideo(track) {
@@ -403,9 +418,31 @@ class CallScreen {
     const element = document.createElement('video');
     element.autoplay = true;
     element.playsInline = true;
-    track.attach(element);
+    element.muted = true;
+    element.poster = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+    element.hidden = true;
+    const updateVisibility = event => {
+      if (this.closed || this.remoteVideo !== element) return;
+      const mediaTrack = track.mediaStreamTrack;
+      if (event?.type === 'playing') element.dataset.hasPlayed = 'true';
+      if (['waiting', 'stalled', 'pause', 'ended'].includes(event?.type)) delete element.dataset.hasPlayed;
+      const trackIsLive = !mediaTrack || mediaTrack.readyState === 'live';
+      const hasFrame = element.dataset.hasPlayed === 'true' && trackIsLive && !element.paused
+        && element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+        && element.videoWidth > 0 && element.videoHeight > 0;
+      element.hidden = !hasFrame;
+      this.videoWaitLabel.hidden = hasFrame || this.mode !== 'video';
+      if (!hasFrame) this.videoWaitLabel.textContent = this.state === 'connected' ? t('callWaitingVideo') : t('joining');
+      this.root.classList.toggle('has-video', hasFrame);
+    };
+    for (const event of ['loadedmetadata', 'loadeddata', 'playing', 'resize', 'waiting', 'stalled', 'pause', 'ended']) {
+      element.addEventListener(event, updateVisibility);
+    }
+    track.mediaStreamTrack?.addEventListener('ended', updateVisibility);
+    this.remoteVideo = element;
     this.remote.replaceChildren(element);
-    this.root.classList.add('has-video');
+    track.attach(element);
+    updateVisibility();
   }
 
   async #enableRemoteAudio() {

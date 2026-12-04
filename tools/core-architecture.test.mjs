@@ -11,6 +11,7 @@ import { runApi } from '../api/_lib/fetch-adapter.js';
 import { accessToken, closeRoom, livekitConfigurationError, livekitConfigured, livekitUrl, livekitUsable, SCREEN_SHARE } from '../api/_lib/livekit.js';
 import { postShareResponse } from '../api/_lib/post-share.js';
 import { assertRoomAccess } from '../milkyway/app/core/livekit-access.js';
+import { readLiveDirectory, readLiveSession } from '../api/_lib/live-sessions.js';
 import { identifyMediaFile, mediaInfo, openFilePicker } from '../milkyway/app/core/media-files.js';
 import { checkDeployment } from '../milkyway/app/core/update-check.js';
 import { loadPublicPosts, portfolioMediaUrl, publicPostMatchesProfile } from '../milkyway/app/data/public-posts.js';
@@ -70,7 +71,7 @@ test('sign-in keeps stored sessions, bypasses cached Supabase responses, and dis
   assert.match(net, /createdClient\.auth\.getSession\(\)/);
   assert.match(net, /exchangeCodeForSession/);
   assert.match(net, /Google OAuth starting/);
-  assert.match(net, /new URL\('\/milkyway\/', location\.origin\)\.href/);
+  assert.match(net, /new URL\('\/milkyway\/', webAuthOrigin\(\)\)\.href/);
   assert.match(net, /result\.error\.status === 400 && \/invalid\.\?grant\|refresh token\/i/);
   assert.doesNotMatch(auth, /Check your internet and try again/);
   assert.doesNotMatch(auth, /The sign-in service is temporarily unavailable/);
@@ -117,6 +118,53 @@ test('Orbit video sound defaults to on and the processing logo stays in normal l
   assert.match(styles, /\.mw-wait-overlay \{[^}]*isolation: isolate[^}]*overflow-y: auto/);
   assert.match(styles, /\.mw-wait-card \{[^}]*position: relative; z-index: 1/);
   assert.match(styles, /\.mw-wait-brand \.mw-mark--wait \{[^}]*position: relative;[^}]*inset: auto/);
+});
+
+test('DM call video stays hidden until a remote video track is actually playing', () => {
+  const call = readFileSync(new URL('../milkyway/app/ui/call-view.js', import.meta.url), 'utf8');
+  const styles = readFileSync(new URL('../milkyway/app/app.css', import.meta.url), 'utf8');
+  const i18n = readFileSync(new URL('../milkyway/app/core/i18n.js', import.meta.url), 'utf8');
+  assert.match(call, /poster = 'data:image\/gif;base64,/);
+  assert.match(call, /element\.hidden = true/);
+  assert.match(call, /event\?\.type === 'playing'[\s\S]*element\.dataset\.hasPlayed = 'true'/);
+  assert.match(call, /element\.dataset\.hasPlayed === 'true'[\s\S]*element\.videoWidth > 0/);
+  assert.match(call, /this\.videoWaitLabel\.hidden = hasFrame \|\| this\.mode !== 'video'/);
+  assert.doesNotMatch(call, /remoteVideoPlaceholder/);
+  assert.match(styles, /\.call-remote video\[hidden\] \{ display: none !important; \}/);
+  assert.match(styles, /\.call-video-waiting-label\[hidden\] \{ display: none !important; \}/);
+  assert.match(i18n, /callWaitingVideo: 'Waiting for video/);
+  assert.match(i18n, /callWaitingVideo: 'Inasubiri video/);
+});
+
+test('live session API reads fall back for missing status and scope columns', async () => {
+  const requests = [];
+  const ctx = {
+    async rest(path) {
+      requests.push(path);
+      if (path.includes('is_live')) throw new Error("Could not find the 'is_live' column of 'mw_video_live_sessions' in the schema cache");
+      if (path.includes('scope')) throw new Error("Could not find the 'scope' column of 'mw_video_live_sessions' in the schema cache");
+      return [{ id: 'room-1', room_name: 'mw-video-live-1', status: 'live', host_id: 'host-1' }];
+    },
+  };
+  const rows = await readLiveDirectory(ctx, {
+    select: 'id,room_name,host_id,title,scope,is_live,started_at',
+    order: 'started_at.desc', limit: 10,
+  });
+  assert.equal(rows[0].is_live, true);
+  assert.equal(rows[0].scope, 'public');
+  assert.equal(requests.length, 3);
+  assert.match(requests[1], /status=eq\.live/);
+
+  const row = await readLiveSession(ctx, 'room-1');
+  assert.equal(row.is_live, true);
+  assert.equal(row.scope, 'public');
+
+  const migration = readFileSync(new URL('../supabase/migrations/20261104_milkyway_live_session_schema_compat.sql', import.meta.url), 'utf8');
+  const generator = readFileSync(new URL('../tools/build-supabase-repair.mjs', import.meta.url), 'utf8');
+  assert.match(migration, /add column if not exists scope text/);
+  assert.match(migration, /scope = 'public'/);
+  assert.match(migration, /status::text/);
+  assert.match(generator, /mw_repair_add\('mw_video_live_sessions', 'scope'/);
 });
 
 test('Android Google OAuth uses an in-app Custom Tab and returns through the deep link', () => {
@@ -193,6 +241,8 @@ test('email confirmation opens instructions and password recovery opens an in-ap
   const strings = readFileSync(new URL('../milkyway/app/core/i18n.js', import.meta.url), 'utf8');
   const styles = readFileSync(new URL('../milkyway/app/app.css', import.meta.url), 'utf8');
   const admin = readFileSync(new URL('../admin.html', import.meta.url), 'utf8');
+  const authConfig = readFileSync(new URL('../supabase/config.toml', import.meta.url), 'utf8');
+  const otpTemplate = readFileSync(new URL('../supabase/templates/otp.html', import.meta.url), 'utf8');
   assert.match(auth, /class: 'auth-message auth-confirmation-notice', type: 'button', hidden: true/);
   assert.match(auth, /confirmationNotice\.addEventListener\('click', \(\) => \{[\s\S]*emailActionSheet\.open/);
   assert.match(auth, /emailActionSheet\.open\(\{ email: submittedEmail, kind: 'confirm' \}\)/);
@@ -208,6 +258,13 @@ test('email confirmation opens instructions and password recovery opens an in-ap
   assert.doesNotMatch(auth, /emailActionSheet\.open\(\{ email: submittedEmail, kind: 'reset' \}\)/);
   assert.match(auth, /confirmationNotice\.hidden = false/);
   assert.match(emailSheet, /https:\/\/mail\.google\.com\/mail\/u\/0\//);
+  assert.match(emailSheet, /auth\.verifyOtp\(\{[\s\S]*type: this\.otpType/);
+  assert.match(emailSheet, /this\.otpType = magic \? 'email' : 'signup'/);
+  assert.match(authConfig, /\[auth\.email\.template\.confirmation\][\s\S]*content_path = "\.\/supabase\/templates\/otp\.html"/);
+  assert.match(otpTemplate, /{{ \.Token }}/);
+  assert.match(otpTemplate, /{{ \.ConfirmationURL }}/);
+  assert.match(net, /function webAuthOrigin\(\)[\s\S]*location\.protocol === 'https:'[\s\S]*https:\/\/www\.masiyatunda\.com/);
+  assert.doesNotMatch(net, /authCallbackRedirectTo\(\)[\s\S]{0,100}location\.origin/);
   assert.match(emailSheet, /mailto:\$\{recipient\}\?subject=/);
   assert.match(emailSheet, /onclick: \(\) => this\.sheet\.close\(\)/);
   assert.match(settings, /openPasswordSheet\(\)/);
@@ -1281,17 +1338,26 @@ test('DM privacy defaults missing profiles safely and call RLS is participant-sc
   assert.match(metadataMigration, /receiver_rule\.allow_messages = 'everyone'/);
 });
 
-test('message-send authorization errors retain SQLSTATE and verify the current permission before blaming privacy', () => {
+test('message-send authorization diagnostics retry but never mistake a failed RPC for a privacy denial', () => {
   const network = readFileSync(new URL('../milkyway/app/core/net.js', import.meta.url), 'utf8');
   const messages = readFileSync(new URL('../milkyway/app/data/messages.js', import.meta.url), 'utf8');
   const inbox = readFileSync(new URL('../milkyway/app/ui/inbox-view.js', import.meta.url), 'utf8');
   const translations = readFileSync(new URL('../milkyway/app/core/i18n.js', import.meta.url), 'utf8');
+  const migration = readFileSync(new URL('../supabase/migrations/20261221_milkyway_dm_permission_fallback.sql', import.meta.url), 'utf8');
   assert.match(network, /this\.code = metadata\.code/);
   assert.match(messages, /client\.auth\.getUser\(\)/);
   assert.match(messages, /client\.rpc\('mw_dm_contact_allowed'/);
+  assert.match(messages, /attempt < 2/);
+  assert.match(messages, /await accessToken\(\{ force: true \}\)/);
+  assert.match(inbox, /diagnosis === 'policy-mismatch' \|\| diagnosis === 'unknown'/);
+  assert.match(inbox, /await sendMessage\(peer, text\)/);
+  assert.doesNotMatch(inbox, /diagnosis \? t\('messagePermissionIssue'\)/);
   assert.match(inbox, /diagnosis === 'privacy' \? t\('cantMessage'\)/);
   assert.match(translations, /messageSessionChanged:/);
   assert.match(translations, /messagePermissionIssue:/);
+  assert.match(migration, /exception when undefined_table or undefined_column/);
+  assert.match(migration, /public\.mw_follows/);
+  assert.match(migration, /create policy mw_messages_send/);
 });
 
 test('DM call start writes the verified session user as caller', async () => {
@@ -2273,7 +2339,7 @@ test('signup normalizes email, detects obfuscated duplicates, and returns verifi
   assert.match(auth, /displayNameFromEmail\(normalizeAuthEmail\(email\.value\)\)/);
   assert.match(auth, /data\.user\?\.id && identity && data\.session/);
   assert.match(network, /export function authCallbackRedirectTo\(\)/);
-  assert.match(network, /\?\s*NATIVE_OAUTH_CALLBACK\s*:\s*new URL\('\/milkyway\/', location\.origin\)\.href/);
+  assert.match(network, /\?\s*NATIVE_OAUTH_CALLBACK\s*:\s*new URL\('\/milkyway\/', webAuthOrigin\(\)\)\.href/);
   assert.match(config, /"com\.masiyatunda\.milkyway:\/\/auth\/callback"/);
   assert.match(errors, /export function isDuplicateEmailError/);
   assert.match(errors, /export function normalizeAuthEmail/);

@@ -25,6 +25,10 @@ async function writeLiveSession(path, options) {
         delete body.host_name;
         continue;
       }
+      if ('scope' in body && isMissingColumn(error, 'scope')) {
+        delete body.scope;
+        continue;
+      }
       if ('status' in body && isMissingColumn(error, 'status')) {
         if (statusFallback) throw error;
         delete body.status;

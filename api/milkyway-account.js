@@ -1,4 +1,5 @@
-import { route, ApiError, SUPABASE, isUuid, requireUuid, eq, inList, isMissingColumn, isMissingSchema, isOwner, updateUserMetadata } from './_lib/supa.js';
+import { route, ApiError, SUPABASE, isUuid, requireUuid, eq, inList, isMissingSchema, isOwner, updateUserMetadata } from './_lib/supa.js';
+import { readLiveDirectory } from './_lib/live-sessions.js';
 import { livekit } from './_lib/livekit.js';
 
 const text = (value, max) => String(value ?? '').trim().slice(0, max);
@@ -349,15 +350,13 @@ export default route({
     await requireOwner(ctx);
     let rows;
     try {
-      rows = await ctx.rest('mw_video_live_sessions?select=id,room_name,host_id,title,scope,is_live,created_at&is_live=eq.true&order=created_at.desc&limit=50');
+      rows = await readLiveDirectory(ctx, {
+        select: 'id,room_name,host_id,title,scope,is_live,created_at',
+        order: 'created_at.desc', limit: 50,
+      });
     } catch (error) {
-      if (isMissingColumn(error, 'is_live')) {
-        rows = await ctx.rest('mw_video_live_sessions?select=id,room_name,host_id,title,scope,status,created_at&status=eq.live&order=created_at.desc&limit=50');
-        rows = (Array.isArray(rows) ? rows : []).map(row => ({ ...row, is_live: row.status === 'live' }));
-      } else {
-        if (isMissingSchema(error) && /mw_video_live_sessions/i.test(String(error?.message || ''))) return { lives: [] };
-        throw error;
-      }
+      if (isMissingSchema(error) && /mw_video_live_sessions/i.test(String(error?.message || ''))) return { lives: [] };
+      throw error;
     }
     const hosts = [...new Set((rows || []).map(row => row.host_id).filter(isUuid))];
     const profiles = hosts.length ? await ctx.rest(`mw_profiles?select=id,display_name,username,avatar_url&id=${inList(hosts)}`).catch(() => []) : [];

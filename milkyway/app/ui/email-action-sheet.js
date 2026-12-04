@@ -1,6 +1,8 @@
 import { t } from '../core/i18n.js';
+import { authErrorMessage } from '../core/auth-errors.js';
+import { supabase } from '../core/net.js';
 import { Sheet } from './sheet.js';
-import { h } from './dom.js';
+import { h, toast } from './dom.js';
 
 let nextSheetId = 0;
 
@@ -21,6 +23,37 @@ export class EmailActionSheet {
     this.copy = h('p', { class: 'auth-confirmation-copy' });
     this.address = h('p', { class: 'auth-confirmation-email' });
     this.fallback = h('p', { class: 'auth-confirmation-fallback' });
+    this.otp = h('input', {
+      class: 'field', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code',
+      maxlength: '12', required: true, placeholder: t('emailOtpPlaceholder'),
+    });
+    this.otpStatus = h('p', { class: 'auth-confirmation-otp-status', role: 'status', 'aria-live': 'polite' });
+    this.otpButton = h('button', { class: 'pill-btn hot wide', type: 'submit' }, t('emailOtpVerify'));
+    this.otpForm = h('form', {
+      class: 'auth-confirmation-otp-form', hidden: true,
+      onsubmit: async event => {
+        event.preventDefault();
+        const token = this.otp.value.trim();
+        if (!token || !this.address.textContent) return;
+        this.otpButton.disabled = true;
+        this.otpStatus.textContent = t('loading');
+        try {
+          const sb = await supabase();
+          const { error } = await sb.auth.verifyOtp({
+            email: this.address.textContent,
+            token,
+            type: this.otpType,
+          });
+          if (error) throw error;
+          this.sheet.close();
+          toast(t('emailOtpVerified'));
+        } catch (error) {
+          this.otpStatus.textContent = authErrorMessage(error);
+        } finally {
+          this.otpButton.disabled = false;
+        }
+      },
+    }, this.otp, this.otpButton, this.otpStatus);
     this.openButton = h('a', {
       class: 'pill-btn hot wide auth-confirmation-open-email',
       href: 'mailto:',
@@ -35,6 +68,7 @@ export class EmailActionSheet {
       h('div', { class: 'auth-confirmation-address' },
         h('span', { class: 'auth-confirmation-address-label' }, t('email')),
         this.address),
+      this.otpForm,
       h('div', { class: 'auth-confirmation-actions' }, this.openButton, this.closeButton),
       this.fallback,
     );
@@ -44,6 +78,10 @@ export class EmailActionSheet {
     const reset = kind === 'reset';
     const change = kind === 'change';
     const magic = kind === 'magic';
+    this.otpType = magic ? 'email' : 'signup';
+    this.otpForm.hidden = !(magic || (!reset && !change));
+    this.otp.value = '';
+    this.otpStatus.textContent = '';
     const titleKey = reset ? 'resetEmailTitle' : change ? 'emailChangeTitle'
       : magic ? 'magicLinkTitle' : 'confirmEmailTitle';
     this.sheet.title = t(titleKey);

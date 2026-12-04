@@ -32,6 +32,16 @@ additional_redirect_urls = [
 subject = "Reset your MilkyWay password"
 content_path = "./supabase/templates/recovery.html"
 
+# Confirmation and magic-link emails provide both a secure HTTPS callback and a code
+# that can be entered directly in MilkyWay without leaving the app.
+[auth.email.template.confirmation]
+subject = "Confirm your MilkyWay email"
+content_path = "./supabase/templates/otp.html"
+
+[auth.email.template.magic_link]
+subject = "Your MilkyWay sign-in code"
+content_path = "./supabase/templates/otp.html"
+
 # The sender shown in the inbox ("From") can only be changed with custom SMTP; Supabase's
 # built-in mailer always sends as "Supabase Auth". Set the SMTP env vars, then flip
 # `enabled` to true (or fill in Dashboard → Authentication → Emails → SMTP Settings).

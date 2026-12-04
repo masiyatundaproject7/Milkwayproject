@@ -1,7 +1,7 @@
 // Messages: inbox (device cache first, refreshed in the background), real-time conversations and
 // audio / video calls from any conversation.
 import { t } from '../core/i18n.js';
-import { auth } from '../core/net.js';
+import { accessToken, auth } from '../core/net.js';
 import { inbox } from '../data/chats.js';
 import { profiles } from '../data/profiles.js';
 import { presence } from '../data/presence.js';
@@ -482,11 +482,24 @@ class ChatSheet {
       if (saved?.id) this.messages.set(saved.id, saved);
     } catch (error) {
       temp.pending = false; temp.failed = true;
-      const diagnosis = await diagnoseMessageSendFailure(error, peer, temp.sender_id);
+      let diagnosis = await diagnoseMessageSendFailure(error, peer, temp.sender_id);
+      if (diagnosis === 'policy-mismatch' || diagnosis === 'unknown') {
+        try {
+          await accessToken({ force: true });
+          const saved = await sendMessage(peer, text);
+          this.messages.delete(temp.id);
+          if (saved?.id) this.messages.set(saved.id, saved);
+          if (this.peer?.id === peer) this.#render();
+          return;
+        } catch (retryError) {
+          console.warn('[chat] one retry after a permission-check failure did not send the message', retryError);
+          diagnosis = 'unknown';
+        }
+      }
       console.error('[chat] message send failed', { status: error?.status, code: error?.code }, error);
       toast(diagnosis === 'privacy' ? t('cantMessage')
         : diagnosis === 'session-changed' ? t('messageSessionChanged')
-          : diagnosis ? t('messagePermissionIssue') : t('messageFailed'));
+          : t('messageFailed'));
     }
     if (this.peer?.id === peer) this.#render();
   }

@@ -181,6 +181,7 @@ add(
   '-- The live-session table is provisioned separately from this migration set.',
   "select public.mw_repair_add('mw_video_live_sessions', 'host_name', 'text', 'text');",
   "select public.mw_repair_add('mw_video_live_sessions', 'is_live', 'boolean', 'boolean');",
+  "select public.mw_repair_add('mw_video_live_sessions', 'scope', 'text', 'text');",
 );
 add(
   '',

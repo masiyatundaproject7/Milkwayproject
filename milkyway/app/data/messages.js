@@ -2,7 +2,7 @@
 // (row-level security + the receiver's "who can message me" setting decide), and live delivery through
 // Supabase Realtime (mw_messages is in the realtime publication).
 import { config } from '../config.js';
-import { api, rest, auth, supabase } from '../core/net.js';
+import { api, rest, auth, supabase, accessToken } from '../core/net.js';
 import { resource } from '../core/sync.js';
 import { bus } from '../core/events.js';
 import { inbox } from './chats.js';
@@ -87,23 +87,34 @@ export async function sendMessage(peer, body) {
 export async function diagnoseMessageSendFailure(error, peer, senderId) {
   const errorText = [error?.message, error?.details, error?.hint].filter(Boolean).join(' ');
   if (error?.status !== 403 && error?.code !== '42501' && !/row-level security/i.test(errorText)) return null;
-  try {
-    const client = await supabase();
-    const { data: userData, error: userError } = await client.auth.getUser();
-    if (userError) throw userError;
-    const authenticatedId = userData?.user?.id || '';
-    if (!authenticatedId || authenticatedId !== senderId) return 'session-changed';
-    const { data: allowed, error: policyError } = await client.rpc('mw_dm_contact_allowed', {
-      sender: authenticatedId, receiver: peer,
-    });
-    if (policyError) throw policyError;
-    return allowed === false ? 'privacy' : allowed === true ? 'policy-mismatch' : 'unknown';
-  } catch (diagnosticError) {
-    console.error('[dm] send permission diagnosis failed', {
-      status: diagnosticError?.status, code: diagnosticError?.code,
-    }, diagnosticError);
-    return 'unknown';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const client = await supabase();
+      const { data: userData, error: userError } = await client.auth.getUser();
+      if (userError) throw userError;
+      const authenticatedId = userData?.user?.id || '';
+      if (!authenticatedId || authenticatedId !== senderId) return 'session-changed';
+      const { data: allowed, error: policyError } = await client.rpc('mw_dm_contact_allowed', {
+        sender: authenticatedId, receiver: peer,
+      });
+      if (policyError) throw policyError;
+      return allowed === false ? 'privacy' : allowed === true ? 'policy-mismatch' : 'unknown';
+    } catch (diagnosticError) {
+      if (attempt === 0) {
+        try {
+          await accessToken({ force: true });
+          continue;
+        } catch (refreshError) {
+          diagnosticError = refreshError;
+        }
+      }
+      console.error('[dm] send permission diagnosis failed', {
+        status: diagnosticError?.status, code: diagnosticError?.code,
+      }, diagnosticError);
+      return 'unknown';
+    }
   }
+  return 'unknown';
 }
 
 export async function sendOneViewText(peer, body) {

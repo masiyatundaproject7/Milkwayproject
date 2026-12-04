@@ -2,6 +2,7 @@ begin;
 
 alter table if exists public.mw_video_live_sessions add column if not exists host_name text;
 alter table if exists public.mw_video_live_sessions add column if not exists is_live boolean;
+alter table if exists public.mw_video_live_sessions add column if not exists scope text;
 
 do $$
 begin
@@ -13,8 +14,11 @@ begin
       execute 'update public.mw_video_live_sessions set is_live = (lower(status::text) = ''live'')';
     end if;
     update public.mw_video_live_sessions set is_live = false where is_live is null;
+    update public.mw_video_live_sessions set scope = 'public' where nullif(trim(scope), '') is null;
     alter table public.mw_video_live_sessions alter column is_live set default false;
     alter table public.mw_video_live_sessions alter column is_live set not null;
+    alter table public.mw_video_live_sessions alter column scope set default 'public';
+    alter table public.mw_video_live_sessions alter column scope set not null;
   end if;
 end
 $$;
