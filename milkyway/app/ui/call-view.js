@@ -418,6 +418,8 @@ class CallScreen {
     const element = document.createElement('video');
     element.autoplay = true;
     element.playsInline = true;
+    element.controls = false;
+    element.disablePictureInPicture = true;
     element.muted = true;
     element.poster = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
     element.hidden = true;
@@ -426,7 +428,7 @@ class CallScreen {
       const mediaTrack = track.mediaStreamTrack;
       if (event?.type === 'playing') element.dataset.hasPlayed = 'true';
       if (['waiting', 'stalled', 'pause', 'ended'].includes(event?.type)) delete element.dataset.hasPlayed;
-      const trackIsLive = !mediaTrack || mediaTrack.readyState === 'live';
+      const trackIsLive = mediaTrack?.readyState === 'live';
       const hasFrame = element.dataset.hasPlayed === 'true' && trackIsLive && !element.paused
         && element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
         && element.videoWidth > 0 && element.videoHeight > 0;
@@ -438,7 +440,7 @@ class CallScreen {
     for (const event of ['loadedmetadata', 'loadeddata', 'playing', 'resize', 'waiting', 'stalled', 'pause', 'ended']) {
       element.addEventListener(event, updateVisibility);
     }
-    track.mediaStreamTrack?.addEventListener('ended', updateVisibility);
+    for (const event of ['ended', 'mute', 'unmute']) track.mediaStreamTrack?.addEventListener(event, updateVisibility);
     this.remoteVideo = element;
     this.remote.replaceChildren(element);
     track.attach(element);

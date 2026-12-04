@@ -126,7 +126,9 @@ test('DM call video stays hidden until a remote video track is actually playing'
   const i18n = readFileSync(new URL('../milkyway/app/core/i18n.js', import.meta.url), 'utf8');
   assert.match(call, /poster = 'data:image\/gif;base64,/);
   assert.match(call, /element\.hidden = true/);
+  assert.match(call, /element\.controls = false/);
   assert.match(call, /event\?\.type === 'playing'[\s\S]*element\.dataset\.hasPlayed = 'true'/);
+  assert.match(call, /mediaTrack\?\.readyState === 'live'/);
   assert.match(call, /element\.dataset\.hasPlayed === 'true'[\s\S]*element\.videoWidth > 0/);
   assert.match(call, /this\.videoWaitLabel\.hidden = hasFrame \|\| this\.mode !== 'video'/);
   assert.doesNotMatch(call, /remoteVideoPlaceholder/);
@@ -143,17 +145,19 @@ test('live session API reads fall back for missing status and scope columns', as
       requests.push(path);
       if (path.includes('is_live')) throw new Error("Could not find the 'is_live' column of 'mw_video_live_sessions' in the schema cache");
       if (path.includes('scope')) throw new Error("Could not find the 'scope' column of 'mw_video_live_sessions' in the schema cache");
+      if (path.includes('host_name')) throw new Error("Could not find the 'host_name' column of 'mw_video_live_sessions' in the schema cache");
       return [{ id: 'room-1', room_name: 'mw-video-live-1', status: 'live', host_id: 'host-1' }];
     },
   };
   const rows = await readLiveDirectory(ctx, {
-    select: 'id,room_name,host_id,title,scope,is_live,started_at',
+    select: 'id,room_name,host_id,host_name,title,scope,is_live,started_at',
     order: 'started_at.desc', limit: 10,
   });
   assert.equal(rows[0].is_live, true);
   assert.equal(rows[0].scope, 'public');
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
   assert.match(requests[1], /status=eq\.live/);
+  assert.doesNotMatch(requests[3], /host_name|scope|is_live/);
 
   const row = await readLiveSession(ctx, 'room-1');
   assert.equal(row.is_live, true);
@@ -165,6 +169,8 @@ test('live session API reads fall back for missing status and scope columns', as
   assert.match(migration, /scope = 'public'/);
   assert.match(migration, /status::text/);
   assert.match(generator, /mw_repair_add\('mw_video_live_sessions', 'scope'/);
+  assert.match(generator, /mw_repair_add\('mw_video_live_sessions', 'host_name'/);
+  assert.match(generator, /mw_repair_add\('mw_video_live_sessions', 'is_live'/);
 });
 
 test('Android Google OAuth uses an in-app Custom Tab and returns through the deep link', () => {
@@ -264,6 +270,8 @@ test('email confirmation opens instructions and password recovery opens an in-ap
   assert.match(otpTemplate, /{{ \.Token }}/);
   assert.match(otpTemplate, /{{ \.ConfirmationURL }}/);
   assert.match(net, /function webAuthOrigin\(\)[\s\S]*location\.protocol === 'https:'[\s\S]*https:\/\/www\.masiyatunda\.com/);
+  assert.match(net, /export function authCallbackRedirectTo\(\)[\s\S]*new URL\('\/milkyway\/', webAuthOrigin\(\)\)\.href/);
+  assert.doesNotMatch(net, /authCallbackRedirectTo\(\)[\s\S]{0,160}https?:\/\/[^'" ]+\/auth(?:\/|['"])/);
   assert.doesNotMatch(net, /authCallbackRedirectTo\(\)[\s\S]{0,100}location\.origin/);
   assert.match(emailSheet, /mailto:\$\{recipient\}\?subject=/);
   assert.match(emailSheet, /onclick: \(\) => this\.sheet\.close\(\)/);
@@ -1347,6 +1355,8 @@ test('message-send authorization diagnostics retry but never mistake a failed RP
   assert.match(network, /this\.code = metadata\.code/);
   assert.match(messages, /client\.auth\.getUser\(\)/);
   assert.match(messages, /client\.rpc\('mw_dm_contact_allowed'/);
+  assert.match(messages, /42883.*42P01.*PGRST202/);
+  assert.match(messages, /mw_dm_contact_allowed\|mw_follows/);
   assert.match(messages, /attempt < 2/);
   assert.match(messages, /await accessToken\(\{ force: true \}\)/);
   assert.match(inbox, /diagnosis === 'policy-mismatch' \|\| diagnosis === 'unknown'/);

@@ -460,7 +460,7 @@ async function lives({ ctx }) {
   let rows;
   try {
     rows = await readLiveDirectory(ctx, {
-      select: 'id,room_name,host_id,title,scope,is_live,started_at',
+      select: 'id,room_name,host_id,host_name,title,scope,is_live,started_at',
       order: 'started_at.desc', limit: 60,
     });
   } catch (error) {

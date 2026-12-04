@@ -29,6 +29,10 @@ async function readRows(ctx, { where, select, order = '', limit = 1, onlyLive = 
         fields = fields.filter(field => field !== 'scope');
         continue;
       }
+      if (fields.includes('host_name') && isMissingColumn(error, 'host_name')) {
+        fields = fields.filter(field => field !== 'host_name');
+        continue;
+      }
       throw error;
     }
   }

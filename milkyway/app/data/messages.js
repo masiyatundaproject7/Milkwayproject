@@ -86,7 +86,9 @@ export async function sendMessage(peer, body) {
 
 export async function diagnoseMessageSendFailure(error, peer, senderId) {
   const errorText = [error?.message, error?.details, error?.hint].filter(Boolean).join(' ');
-  if (error?.status !== 403 && error?.code !== '42501' && !/row-level security/i.test(errorText)) return null;
+  const permissionCheckFailure = error?.status === 403 || ['42501', '42883', '42P01', 'PGRST202'].includes(String(error?.code || ''))
+    || /row-level security|permission denied|mw_dm_contact_allowed|mw_follows/i.test(errorText);
+  if (!permissionCheckFailure) return null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const client = await supabase();
